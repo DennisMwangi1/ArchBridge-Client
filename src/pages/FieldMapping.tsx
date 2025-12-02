@@ -4,13 +4,15 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, Plus, AlertCircle, Map } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { Loader2, Plus, AlertCircle, Map, Clock, AlertTriangle } from 'lucide-react';
 import { useListAzureDevOpsProjects, useAzureDevOpsConfigurations } from '@/hooks/useAzureDevOps';
 import { useFieldMappingConfigs, useFieldMappingTemplates } from '@/hooks/useFieldMapping';
 import { FieldMappingConfigList } from '@/components/field-mapping/FieldMappingConfigList';
 import { FieldMappingConfigForm } from '@/components/field-mapping/FieldMappingConfigForm';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
+import { format } from 'date-fns';
 
 export default function FieldMapping() {
   const [selectedConfigId, setSelectedConfigId] = useState<string>('');
@@ -19,7 +21,7 @@ export default function FieldMapping() {
 
   const { data: configurations, isLoading: loadingConfigs } = useAzureDevOpsConfigurations();
   const { data: projects, isLoading: loadingProjects, error: projectsError } =
-    useListAzureDevOpsProjects(selectedConfigId || undefined);
+    useListAzureDevOpsProjects(selectedConfigId || undefined, true); // Include sync status
 
   const selectedProject = projects?.find((p) => p.id === selectedProjectId || p.name === selectedProjectId);
 
@@ -120,15 +122,74 @@ export default function FieldMapping() {
                     <SelectValue placeholder="Select a project" />
                   </SelectTrigger>
                   <SelectContent>
-                    {projects.map((project) => (
-                      <SelectItem key={project.id} value={project.id}>
-                        {project.name}
-                      </SelectItem>
-                    ))}
+                    <TooltipProvider>
+                      {projects.map((project) => {
+                        const hasActiveSync = project.syncStatus?.hasActiveSync === true;
+                        const syncStatus = project.syncStatus?.activeSync?.status;
+                        return (
+                          <Tooltip key={project.id}>
+                            <TooltipTrigger asChild>
+                              <div>
+                                <SelectItem
+                                  value={project.id}
+                                  disabled={hasActiveSync}
+                                  className={hasActiveSync ? 'opacity-50 cursor-not-allowed' : ''}
+                                >
+                                  <div className="flex items-center justify-between w-full">
+                                    <span>{project.name}</span>
+                                    {hasActiveSync && (
+                                      <Badge variant="outline" className="ml-2">
+                                        <Clock className="w-3 h-3 mr-1" />
+                                        {syncStatus === 'pending' ? 'Pending' : syncStatus === 'in_progress' ? 'In Progress' : 'Paused'}
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </SelectItem>
+                              </div>
+                            </TooltipTrigger>
+                            {hasActiveSync && (
+                              <TooltipContent>
+                                <p>
+                                  A sync is in progress for this project (status: {syncStatus}).
+                                  Please cancel or wait for it to complete.
+                                </p>
+                              </TooltipContent>
+                            )}
+                          </Tooltip>
+                        );
+                      })}
+                    </TooltipProvider>
                   </SelectContent>
                 </Select>
               )}
             </div>
+          )}
+
+          {/* Sync Status Alert */}
+          {selectedProject && selectedProject.syncStatus?.hasActiveSync && (
+            <Alert variant="destructive">
+              <AlertTriangle className="h-4 w-4" />
+              <AlertDescription>
+                <div className="space-y-2">
+                  <p>
+                    <strong>Sync in progress</strong> for project &quot;{selectedProject.name}&quot;
+                  </p>
+                  {selectedProject.syncStatus.activeSync && (
+                    <>
+                      <p className="text-sm">
+                        Status: <Badge variant="outline">{selectedProject.syncStatus.activeSync.status}</Badge>
+                      </p>
+                      <p className="text-sm">
+                        Started: {format(new Date(selectedProject.syncStatus.activeSync.startedAt), 'PPpp')}
+                      </p>
+                      <p className="text-sm text-muted-foreground">
+                        Job ID: {selectedProject.syncStatus.activeSync.jobId}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </AlertDescription>
+            </Alert>
           )}
 
           {/* Field Mapping Configurations */}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -12,12 +13,15 @@ import {
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, AlertTriangle, AlertCircle } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { Loader2, AlertTriangle, AlertCircle, Clock, X } from 'lucide-react';
 import { CreateProjectForm } from './CreateProjectForm';
 import { OverwriteConfirmationModal } from './OverwriteConfirmationModal';
 import { useConnection } from '@/contexts/ConnectionContext';
-import { useListAzureDevOpsProjects, useCheckWorkItems } from '@/hooks/useAzureDevOps';
+import { useListAzureDevOpsProjects, useCheckWorkItems, useCancelSyncJob } from '@/hooks/useAzureDevOps';
 import { useToast } from '@/hooks/use-toast';
+import { format } from 'date-fns';
 
 interface ProjectSelectionStepProps {
   onNext: () => void;
@@ -25,6 +29,7 @@ interface ProjectSelectionStepProps {
 
 export function ProjectSelectionStep({ onNext }: ProjectSelectionStepProps) {
   const { toast } = useToast();
+  const navigate = useNavigate();
   const {
     targetConfigId,
     projectName,
@@ -40,7 +45,9 @@ export function ProjectSelectionStep({ onNext }: ProjectSelectionStepProps) {
   const isConfirmingRef = useRef(false);
 
   const { data: projects, isLoading: loadingProjects, error: projectsError } =
-    useListAzureDevOpsProjects(targetConfigId);
+    useListAzureDevOpsProjects(targetConfigId, true); // Include sync status
+
+  const cancelSyncMutation = useCancelSyncJob();
 
   const selectedProject = projects?.find((p) => p.id === selectedProjectId || p.name === selectedProjectId);
 
@@ -140,8 +147,44 @@ export function ProjectSelectionStep({ onNext }: ProjectSelectionStepProps) {
     onNext();
   };
 
+  const selectedProjectHasActiveSync = selectedProject?.syncStatus?.hasActiveSync === true;
+  const activeSync = selectedProject?.syncStatus?.activeSync;
+
+  const handleCancelSync = async () => {
+    if (!activeSync || !selectedProject?.name) return;
+
+    try {
+      await cancelSyncMutation.mutateAsync({
+        projectName: selectedProject.name,
+        jobId: activeSync.jobId,
+      });
+      toast({
+        title: 'Sync Cancelled',
+        description: 'The active sync has been cancelled successfully.',
+        variant: 'default',
+      });
+      // Refresh projects to update sync status
+      window.location.reload();
+    } catch (error) {
+      toast({
+        title: 'Failed to Cancel Sync',
+        description: error instanceof Error ? error.message : 'Unknown error occurred',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const handleViewSyncDetails = () => {
+    if (activeSync?.syncHistoryId) {
+      navigate(`/sync-management/${activeSync.syncHistoryId}`);
+    } else {
+      navigate('/sync-management');
+    }
+  };
+
   const canContinue =
     projectName &&
+    !selectedProjectHasActiveSync &&
     (!workItemsCheck?.hasWorkItems || overwriteMode !== undefined);
 
   return (
@@ -211,11 +254,43 @@ export function ProjectSelectionStep({ onNext }: ProjectSelectionStepProps) {
                       />
                     </SelectTrigger>
                     <SelectContent>
-                      {projects?.map((project) => (
-                        <SelectItem key={project.id} value={project.name}>
-                          {project.name}
-                        </SelectItem>
-                      ))}
+                      <TooltipProvider>
+                        {projects?.map((project) => {
+                          const hasActiveSync = project.syncStatus?.hasActiveSync === true;
+                          const syncStatus = project.syncStatus?.activeSync?.status;
+                          return (
+                            <Tooltip key={project.id}>
+                              <TooltipTrigger asChild>
+                                <div>
+                                  <SelectItem
+                                    value={project.name}
+                                    disabled={hasActiveSync}
+                                    className={hasActiveSync ? 'opacity-50 cursor-not-allowed' : ''}
+                                  >
+                                    <div className="flex items-center justify-between w-full">
+                                      <span>{project.name}</span>
+                                      {hasActiveSync && (
+                                        <Badge variant="outline" className="ml-2">
+                                          <Clock className="w-3 h-3 mr-1" />
+                                          {syncStatus === 'pending' ? 'Pending' : syncStatus === 'in_progress' ? 'In Progress' : 'Paused'}
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  </SelectItem>
+                                </div>
+                              </TooltipTrigger>
+                              {hasActiveSync && (
+                                <TooltipContent>
+                                  <p>
+                                    A sync is in progress for this project (status: {syncStatus}).
+                                    Please cancel or wait for it to complete.
+                                  </p>
+                                </TooltipContent>
+                              )}
+                            </Tooltip>
+                          );
+                        })}
+                      </TooltipProvider>
                     </SelectContent>
                   </Select>
                   {projectsError && (
@@ -230,6 +305,59 @@ export function ProjectSelectionStep({ onNext }: ProjectSelectionStepProps) {
                     </Alert>
                   )}
                 </div>
+
+                {selectedProject && selectedProjectHasActiveSync && (
+                  <Alert variant="destructive">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertDescription>
+                      <div className="space-y-2">
+                        <p>
+                          <strong>Sync in progress</strong>
+                        </p>
+                        {activeSync && (
+                          <>
+                            <p className="text-sm">
+                              Status: <Badge variant="outline">{activeSync.status}</Badge>
+                            </p>
+                            <p className="text-sm">
+                              Started: {format(new Date(activeSync.startedAt), 'PPpp')}
+                            </p>
+                            <p className="text-sm text-muted-foreground">
+                              Job ID: {activeSync.jobId}
+                            </p>
+                            <div className="flex gap-2 mt-3">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={handleViewSyncDetails}
+                              >
+                                View Details
+                              </Button>
+                              <Button
+                                variant="destructive"
+                                size="sm"
+                                onClick={handleCancelSync}
+                                disabled={cancelSyncMutation.isPending}
+                              >
+                                {cancelSyncMutation.isPending ? (
+                                  <>
+                                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                                    Cancelling...
+                                  </>
+                                ) : (
+                                  <>
+                                    <X className="w-4 h-4 mr-2" />
+                                    Cancel Sync
+                                  </>
+                                )}
+                              </Button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </AlertDescription>
+                  </Alert>
+                )}
 
                 {selectedProject && (
                   <div className="space-y-4">
@@ -328,12 +456,21 @@ export function ProjectSelectionStep({ onNext }: ProjectSelectionStepProps) {
                   </div>
                 )}
 
-                {selectedProject && canContinue && (
+                {selectedProject && canContinue && !selectedProjectHasActiveSync && (
                   <div className="flex justify-end pt-4 border-t">
                     <Button onClick={handleContinue} size="lg">
                       Continue to Hierarchy Selection
                     </Button>
                   </div>
+                )}
+
+                {selectedProject && selectedProjectHasActiveSync && (
+                  <Alert>
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertDescription>
+                      A sync is already in progress for this project. Please cancel or wait for the current sync to complete before starting a new sync.
+                    </AlertDescription>
+                  </Alert>
                 )}
               </TabsContent>
             </Tabs>

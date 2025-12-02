@@ -240,17 +240,58 @@ export function useCreateAzureDevOpsProject() {
   });
 }
 
-export function useListAzureDevOpsProjects(configId?: string) {
+export function useListAzureDevOpsProjects(
+  configId?: string,
+  includeSyncStatus?: boolean
+) {
   return useQuery({
-    queryKey: [...azureDevOpsKeys.all, "projects", configId],
+    queryKey: [
+      ...azureDevOpsKeys.all,
+      "projects",
+      configId,
+      includeSyncStatus ? "with-sync-status" : undefined,
+    ],
     queryFn: async () => {
-      const response = await azureDevOpsApi.listProjects(configId);
+      const response = await azureDevOpsApi.listProjects(
+        configId,
+        includeSyncStatus
+      );
       if (!response.success || !response.data) {
         throw new Error(response.error || "Failed to fetch projects");
       }
       return response.data;
     },
     enabled: !!configId,
+  });
+}
+
+export function useProjectSyncStatus(
+  projectName: string | undefined,
+  configId?: string
+) {
+  return useQuery({
+    queryKey: [
+      ...azureDevOpsKeys.all,
+      "project-sync-status",
+      projectName,
+      configId,
+    ],
+    queryFn: async () => {
+      if (!projectName) {
+        throw new Error("Project name is required");
+      }
+      const response = await azureDevOpsApi.getProjectSyncStatus(
+        projectName,
+        configId
+      );
+      if (!response.success || !response.data) {
+        throw new Error(
+          response.error || "Failed to fetch project sync status"
+        );
+      }
+      return response.data;
+    },
+    enabled: !!projectName && !!configId,
   });
 }
 
@@ -502,7 +543,10 @@ export function useSyncAzureDevOpsWorkItems() {
         );
 
         if (!response.success || !response.data) {
-          throw new Error(response.error || "Failed to queue sync job");
+          // Create error with data attached for 409 Conflict errors
+          const error = new Error(response.error || "Failed to queue sync job");
+          (error as any).responseData = response.data; // Attach data for 409 errors
+          throw error;
         }
 
         const { jobId, syncHistoryId } = response.data;
@@ -522,6 +566,8 @@ export function useSyncAzureDevOpsWorkItems() {
           error:
             error instanceof Error ? error.message : "Unknown error occurred",
         }));
+        // Re-throw to allow caller to handle 409 errors
+        throw error;
       }
     },
     []

@@ -17,6 +17,7 @@ import type {
   SyncJobStatus,
   UndoSyncRequest,
   UndoSyncResponse,
+  ProjectSyncStatusResponse,
 } from "@/types/azure-devops";
 
 // Get API base URL from environment variable or default to localhost:3000
@@ -66,6 +67,7 @@ async function fetchApi<T>(
       return {
         success: false,
         error: data.error || `HTTP ${response.status}: ${response.statusText}`,
+        data: data.data, // Preserve data field for error responses (e.g., 409 Conflict)
       };
     }
 
@@ -233,9 +235,28 @@ export const azureDevOpsApi = {
   /**
    * List all projects in the Azure DevOps organization
    */
-  listProjects: async (configId?: string): Promise<ApiResponse<Project[]>> => {
-    const query = buildQueryString(configId ? { configId } : undefined);
+  listProjects: async (
+    configId?: string,
+    includeSyncStatus?: boolean
+  ): Promise<ApiResponse<Project[]>> => {
+    const params: Record<string, string | undefined> = {};
+    if (configId) params.configId = configId;
+    if (includeSyncStatus) params.includeSyncStatus = "true";
+    const query = buildQueryString(params);
     return fetchApi<Project[]>(`/projects${query}`);
+  },
+
+  /**
+   * Get sync status for a specific project
+   */
+  getProjectSyncStatus: async (
+    project: string,
+    configId?: string
+  ): Promise<ApiResponse<ProjectSyncStatusResponse>> => {
+    const query = buildQueryString(configId ? { configId } : undefined);
+    return fetchApi<ProjectSyncStatusResponse>(
+      `/projects/${encodeURIComponent(project)}/sync-status${query}`
+    );
   },
 
   /**

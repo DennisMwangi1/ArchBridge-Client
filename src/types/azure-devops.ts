@@ -36,11 +36,28 @@ export interface ConfigurationUpdateRequest {
   isActive?: boolean;
 }
 
+// Sync Status Types
+export type ActiveSyncStatus = "pending" | "in_progress" | "paused";
+
+export interface ActiveSync {
+  id: string;
+  jobId: string;
+  status: ActiveSyncStatus;
+  startedAt: string;
+  syncHistoryId: string;
+}
+
+export interface SyncStatus {
+  hasActiveSync: boolean;
+  activeSync: ActiveSync | null;
+}
+
 export interface Project {
   id: string;
   name: string;
   description?: string;
   state: string;
+  syncStatus?: SyncStatus;
 }
 
 export interface TestConnectionResult {
@@ -338,4 +355,17 @@ export interface UndoSyncResponse {
   failed: number;
   errors?: UndoSyncError[];
   syncHistoryId: string;
+}
+
+// Sync Status Response Types
+export interface ProjectSyncStatusResponse {
+  project: string;
+  hasActiveSync: boolean;
+  activeSync: ActiveSync | null;
+}
+
+export interface ConcurrentSyncErrorData {
+  project: string;
+  activeSync: ActiveSync;
+  message: string;
 }

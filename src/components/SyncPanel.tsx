@@ -3,14 +3,17 @@ import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CheckCircle, Loader2, AlertCircle, ExternalLink, X, Copy, Sparkles, Trophy, Clock, Package, Layers, FileText, Zap, ChevronDown, ChevronRight, History } from 'lucide-react';
 import { useSync, HierarchyItem } from '@/contexts/SyncContext';
 import { useConnection } from '@/contexts/ConnectionContext';
 import { Badge } from '@/components/ui/badge';
-import { useSyncAzureDevOpsWorkItems, ItemProgress } from '@/hooks/useAzureDevOps';
+import { useSyncAzureDevOpsWorkItems, ItemProgress, useCancelSyncJob } from '@/hooks/useAzureDevOps';
 import { transformHierarchyToSyncFormat } from '@/lib/sync-helpers';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import type { ConcurrentSyncErrorData } from '@/types/azure-devops';
+import { format } from 'date-fns';
 
 interface ProgressNodeProps {
   item: HierarchyItem;
@@ -165,6 +168,9 @@ export const SyncPanel = () => {
   const [showProgressTree, setShowProgressTree] = useState(false);
   const [completionTimestamp, setCompletionTimestamp] = useState<Date | null>(null);
   const [deletionCompleted, setDeletionCompleted] = useState(false);
+  const [concurrentSyncError, setConcurrentSyncError] = useState<ConcurrentSyncErrorData | null>(null);
+
+  const cancelSyncMutation = useCancelSyncJob();
 
   const {
     isSyncing,
@@ -239,11 +245,17 @@ export const SyncPanel = () => {
       }
       await sync(projectName, syncRequest, targetConfigId, overwriteMode);
     } catch (error) {
-      toast({
-        title: 'Sync Failed',
-        description: error instanceof Error ? error.message : 'Failed to start sync',
-        variant: 'destructive',
-      });
+      // Check if this is a 409 Conflict error with active sync data
+      const errorWithData = error as Error & { responseData?: ConcurrentSyncErrorData };
+      if (errorWithData.responseData) {
+        setConcurrentSyncError(errorWithData.responseData);
+      } else {
+        toast({
+          title: 'Sync Failed',
+          description: error instanceof Error ? error.message : 'Failed to start sync',
+          variant: 'destructive',
+        });
+      }
     }
   };
 
@@ -715,6 +727,115 @@ User Stories: ${summary.userStories.created}/${summary.userStories.total}`;
           )}
         </CardContent>
       </Card>
+
+      {/* Concurrent Sync Error Dialog */}
+      <Dialog open={!!concurrentSyncError} onOpenChange={(open) => !open && setConcurrentSyncError(null)}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-destructive">
+              <AlertCircle className="h-5 w-5" />
+              Sync Already in Progress
+            </DialogTitle>
+            <DialogDescription>
+              {concurrentSyncError?.message || 'A sync is already in progress for this project.'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {concurrentSyncError?.activeSync && (
+            <div className="space-y-4 py-4">
+              <Alert variant="destructive">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription>
+                  <div className="space-y-2">
+                    <p>
+                      <strong>Active Sync Information</strong>
+                    </p>
+                    <p className="text-sm">
+                      Status: <Badge variant="outline">{concurrentSyncError.activeSync.status}</Badge>
+                    </p>
+                    <p className="text-sm">
+                      Started: {format(new Date(concurrentSyncError.activeSync.startedAt), 'PPpp')}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      Job ID: {concurrentSyncError.activeSync.jobId}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      Sync History ID: {concurrentSyncError.activeSync.syncHistoryId}
+                    </p>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            </div>
+          )}
+
+          <DialogFooter className="flex-col sm:flex-row gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (concurrentSyncError?.activeSync?.syncHistoryId) {
+                  navigate(`/sync-management/${concurrentSyncError.activeSync.syncHistoryId}`);
+                } else {
+                  navigate('/sync-management');
+                }
+                setConcurrentSyncError(null);
+              }}
+              className="w-full sm:w-auto"
+            >
+              <History className="w-4 h-4 mr-2" />
+              View Sync Details
+            </Button>
+            {concurrentSyncError?.activeSync && (
+              <Button
+                variant="destructive"
+                onClick={async () => {
+                  if (!concurrentSyncError?.activeSync || !projectName) return;
+                  try {
+                    await cancelSyncMutation.mutateAsync({
+                      projectName,
+                      jobId: concurrentSyncError.activeSync.jobId,
+                    });
+                    toast({
+                      title: 'Sync Cancelled',
+                      description: 'The active sync has been cancelled successfully.',
+                      variant: 'default',
+                    });
+                    setConcurrentSyncError(null);
+                    // Refresh to update sync status
+                    window.location.reload();
+                  } catch (error) {
+                    toast({
+                      title: 'Failed to Cancel Sync',
+                      description: error instanceof Error ? error.message : 'Unknown error occurred',
+                      variant: 'destructive',
+                    });
+                  }
+                }}
+                disabled={cancelSyncMutation.isPending}
+                className="w-full sm:w-auto"
+              >
+                {cancelSyncMutation.isPending ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Cancelling...
+                  </>
+                ) : (
+                  <>
+                    <X className="w-4 h-4 mr-2" />
+                    Cancel Active Sync
+                  </>
+                )}
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              onClick={() => setConcurrentSyncError(null)}
+              className="w-full sm:w-auto"
+            >
+              Wait
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
