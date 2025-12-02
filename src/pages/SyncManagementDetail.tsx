@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -30,19 +30,35 @@ import {
   FileText,
   ChevronDown,
   ChevronRight,
+  X,
+  Pause,
+  Play,
+  Trash2,
 } from 'lucide-react';
 import { useSyncHistory, useSyncHistoryItems } from '@/hooks/useSyncHistory';
 import { ErrorState } from '@/components/ErrorState';
+import { CancelSyncModal } from '@/components/CancelSyncModal';
+import { usePauseSyncJob, useResumeSyncJob } from '@/hooks/useAzureDevOps';
+import { azureDevOpsApi } from '@/lib/api/azure-devops';
+import { useToast } from '@/hooks/use-toast';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import type { SyncHistoryItem } from '@/types/sync-history';
 
-const statusConfig: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline'; icon: React.ReactNode }> = {
+const statusConfig: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline'; icon: React.ReactNode; }> = {
   completed: { label: 'Completed', variant: 'default', icon: <CheckCircle className="h-4 w-4" /> },
   failed: { label: 'Failed', variant: 'destructive', icon: <XCircle className="h-4 w-4" /> },
   in_progress: { label: 'In Progress', variant: 'secondary', icon: <Loader2 className="h-4 w-4 animate-spin" /> },
   cancelled: { label: 'Cancelled', variant: 'outline', icon: <XCircle className="h-4 w-4" /> },
   pending: { label: 'Pending', variant: 'outline', icon: <Clock className="h-4 w-4" /> },
+  paused: { label: 'Paused', variant: 'outline', icon: <Pause className="h-4 w-4" /> },
 };
 
 const itemTypeIcons: Record<string, React.ReactNode> = {
@@ -66,22 +82,30 @@ function formatDuration(durationMs?: number): string {
   }
 }
 
-export default function SyncHistoryDetail() {
-  const { id } = useParams<{ id: string }>();
+export default function SyncManagementDetail() {
+  const { id } = useParams<{ id: string; }>();
   const navigate = useNavigate();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set(['epic', 'feature', 'user_story']) // All sections expanded by default
   );
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const pauseMutation = usePauseSyncJob();
+  const resumeMutation = useResumeSyncJob();
 
   const {
     data: syncHistory,
     isLoading,
     error,
+    refetch: refetchSyncHistory,
   } = useSyncHistory(id);
 
   const {
     data: itemsData,
     isLoading: itemsLoading,
+    refetch: refetchItems,
   } = useSyncHistoryItems(id);
 
   const toggleSection = (type: string) => {
@@ -96,6 +120,223 @@ export default function SyncHistoryDetail() {
     });
   };
 
+  const handleCancelClick = () => {
+    if (!syncHistory?.jobId || !syncHistory?.project_name) {
+      toast({
+        title: 'Cannot cancel sync',
+        description: 'Job ID or project name is missing.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setCancelModalOpen(true);
+  };
+
+  const handleCancelConfirm = async () => {
+    if (!syncHistory?.jobId || !syncHistory?.project_name) {
+      setCancelModalOpen(false);
+      return;
+    }
+    setCancelling(true);
+    try {
+      const response = await azureDevOpsApi.cancelSyncJob(syncHistory.project_name, syncHistory.jobId);
+      if (response.success) {
+        // Immediately mark job as cancelled to stop polling
+        setActualJobState('cancelled');
+
+        toast({
+          title: 'Sync cancelled',
+          description: 'The sync job has been cancelled successfully.',
+        });
+
+        // Invalidate and refetch to get updated status
+        await queryClient.invalidateQueries({ queryKey: ['sync-management'] });
+        await queryClient.invalidateQueries({ queryKey: ['sync-management', id] });
+        await refetchSyncHistory();
+
+        setCancelModalOpen(false);
+      } else {
+        throw new Error(response.error || 'Failed to cancel sync job');
+      }
+    } catch (error) {
+      toast({
+        title: 'Failed to cancel sync',
+        description: error instanceof Error ? error.message : 'An error occurred',
+        variant: 'destructive',
+      });
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handlePause = async () => {
+    if (!syncHistory?.jobId || !syncHistory?.project_name) return;
+    try {
+      await pauseMutation.mutateAsync({
+        projectName: syncHistory.project_name,
+        jobId: syncHistory.jobId,
+      });
+      toast({
+        title: 'Sync paused',
+        description: 'The sync job has been paused successfully.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['sync-management'] });
+      queryClient.invalidateQueries({ queryKey: ['sync-management', id] });
+      refetchSyncHistory();
+    } catch (error) {
+      toast({
+        title: 'Failed to pause sync',
+        description: error instanceof Error ? error.message : 'An error occurred',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  const handleResume = async () => {
+    if (!syncHistory?.jobId || !syncHistory?.project_name) return;
+    try {
+      await resumeMutation.mutateAsync({
+        projectName: syncHistory.project_name,
+        jobId: syncHistory.jobId,
+      });
+      toast({
+        title: 'Sync resumed',
+        description: 'The sync job has been resumed successfully.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['sync-management'] });
+      queryClient.invalidateQueries({ queryKey: ['sync-management', id] });
+      refetchSyncHistory();
+    } catch (error) {
+      toast({
+        title: 'Failed to resume sync',
+        description: error instanceof Error ? error.message : 'An error occurred',
+        variant: 'destructive',
+      });
+    }
+  };
+
+  // Track actual job state (may differ from sync history status)
+  const [actualJobState, setActualJobState] = useState<'waiting' | 'active' | 'paused' | 'completed' | 'failed' | 'cancelled' | 'delayed' | null>(null);
+  // Track deletion status
+  const [deletionStatus, setDeletionStatus] = useState<{ isDeleting: boolean; deleted?: number; total?: number } | null>(null);
+
+  // Check job status if sync is active to detect paused jobs and stale syncs
+  useEffect(() => {
+    if (!syncHistory || !syncHistory.jobId || !syncHistory.project_name) {
+      return;
+    }
+
+    // Don't check if already cancelled
+    if (syncHistory.status === 'cancelled') {
+      if (actualJobState !== 'cancelled') {
+        setActualJobState('cancelled');
+      }
+      return;
+    }
+
+    // Don't check if job state is cancelled
+    if (actualJobState === 'cancelled') {
+      return;
+    }
+
+    // Check for active syncs (in_progress, pending, or paused)
+    const isActive = syncHistory.status === 'in_progress' || syncHistory.status === 'pending' || syncHistory.status === 'paused';
+    if (!isActive) {
+      setActualJobState(null);
+      setDeletionStatus(null);
+      return;
+    }
+
+    const checkJobStatus = async () => {
+      // Don't check if sync history shows cancelled (actualJobState check already handled above)
+      if (syncHistory.status === 'cancelled') {
+        return;
+      }
+
+      try {
+        const response = await azureDevOpsApi.getSyncJobStatus(
+          syncHistory.project_name,
+          syncHistory.jobId
+        );
+
+        if (response.success && response.data) {
+          const jobState = response.data.state;
+
+          // If cancelled, stop polling immediately
+          if (jobState === 'cancelled') {
+            setActualJobState('cancelled');
+            setDeletionStatus(null);
+            refetchSyncHistory();
+            return;
+          }
+
+          setActualJobState(jobState);
+
+          // Track deletion status if available
+          if (response.data.deletion) {
+            setDeletionStatus({
+              isDeleting: response.data.deletion.isDeleting,
+              deleted: response.data.deletion.deleted,
+              total: response.data.deletion.total,
+            });
+          } else {
+            setDeletionStatus(null);
+          }
+
+          // If job is in terminal state but sync history says in_progress, refresh
+          const isTerminalState = jobState === 'completed' || jobState === 'failed';
+          if (isTerminalState && syncHistory.status === 'in_progress') {
+            // Refresh sync history to get updated status
+            refetchSyncHistory();
+          }
+        }
+      } catch (error) {
+        // If job doesn't exist (404), it might be cancelled
+        if (error instanceof Error && (error.message.includes('404') || error.message.includes('not found'))) {
+          setActualJobState('cancelled');
+          refetchSyncHistory();
+        } else {
+          // Silently fail for other errors - job might not exist anymore
+          console.debug('Failed to check job status:', error);
+          setActualJobState(null);
+        }
+      }
+    };
+
+    // Check every 5 seconds for active syncs
+    const interval = setInterval(checkJobStatus, 5000);
+    checkJobStatus(); // Check immediately
+
+    return () => clearInterval(interval);
+  }, [syncHistory?.id, syncHistory?.status, syncHistory?.jobId, syncHistory?.project_name, actualJobState, refetchSyncHistory]);
+
+  const shouldShowCancel = syncHistory && (syncHistory.status === 'in_progress' || syncHistory.status === 'pending' || syncHistory.status === 'paused');
+
+  const shouldShowPause = syncHistory &&
+    syncHistory.status !== 'cancelled' &&
+    syncHistory.status !== 'failed' &&
+    syncHistory.status !== 'completed' &&
+    (syncHistory.status === 'in_progress' || syncHistory.status === 'pending') &&
+    actualJobState !== 'paused' &&
+    actualJobState !== 'cancelled' &&
+    actualJobState !== 'failed' &&
+    actualJobState !== 'completed';
+
+  // Show resume if sync history says paused OR if actual job state is paused
+  // But not if cancelled, failed, or completed
+  const shouldShowResume = syncHistory &&
+    syncHistory.status !== 'cancelled' &&
+    syncHistory.status !== 'failed' &&
+    syncHistory.status !== 'completed' &&
+    (syncHistory.status === 'paused' || actualJobState === 'paused') &&
+    actualJobState !== 'cancelled' &&
+    actualJobState !== 'failed' &&
+    actualJobState !== 'completed';
+
+  const canCancel = syncHistory && syncHistory.jobId && shouldShowCancel;
+  const canPause = syncHistory && syncHistory.jobId && shouldShowPause;
+  const canResume = syncHistory && syncHistory.jobId && shouldShowResume;
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -107,8 +348,8 @@ export default function SyncHistoryDetail() {
   if (error || !syncHistory) {
     return (
       <ErrorState
-        title="Failed to load sync history"
-        description="The sync history record could not be found or loaded."
+        title="Failed to load sync management"
+        description="The sync management record could not be found or loaded."
         error={error}
         retry={{ onClick: () => window.location.reload() }}
       />
@@ -132,14 +373,14 @@ export default function SyncHistoryDetail() {
     }
     acc[item.item_type].items.push(item);
     return acc;
-  }, {} as Record<string, { created: number; failed: number; items: SyncHistoryItem[] }>);
+  }, {} as Record<string, { created: number; failed: number; items: SyncHistoryItem[]; }>);
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => navigate('/sync-history')}>
+          <Button variant="ghost" size="icon" onClick={() => navigate('/sync-management')}>
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div>
@@ -149,10 +390,82 @@ export default function SyncHistoryDetail() {
             </p>
           </div>
         </div>
-        <Badge variant={status.variant} className="flex items-center gap-2">
-          {status.icon}
-          {status.label}
-        </Badge>
+        <TooltipProvider>
+          <div className="flex items-center gap-3">
+            {shouldShowCancel && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    onClick={handleCancelClick}
+                    disabled={cancelling || !syncHistory?.jobId}
+                    className="flex items-center gap-2"
+                  >
+                    <X className="h-4 w-4" />
+                    Cancel
+                  </Button>
+                </TooltipTrigger>
+                {!syncHistory?.jobId && (
+                  <TooltipContent>
+                    <p>Job ID is missing. Cannot cancel this sync.</p>
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            )}
+            {shouldShowPause && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    onClick={handlePause}
+                    disabled={pauseMutation.isPending || !syncHistory?.jobId}
+                    className="flex items-center gap-2"
+                  >
+                    <Pause className="h-4 w-4" />
+                    Pause
+                  </Button>
+                </TooltipTrigger>
+                {!syncHistory?.jobId && (
+                  <TooltipContent>
+                    <p>Job ID is missing. Cannot pause this sync.</p>
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            )}
+            {shouldShowResume && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    onClick={handleResume}
+                    disabled={resumeMutation.isPending || !syncHistory?.jobId}
+                    className="flex items-center gap-2"
+                  >
+                    <Play className="h-4 w-4" />
+                    Resume
+                  </Button>
+                </TooltipTrigger>
+                {!syncHistory?.jobId && (
+                  <TooltipContent>
+                    <p>Job ID is missing. Cannot resume this sync.</p>
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            )}
+            <div className="flex items-center gap-2">
+              <Badge variant={status.variant} className="flex items-center gap-2">
+                {status.icon}
+                {status.label}
+              </Badge>
+              {deletionStatus?.isDeleting && (
+                <Badge variant="outline" className="flex items-center gap-1 text-orange-600 dark:text-orange-400 border-orange-200 dark:border-orange-800">
+                  <Trash2 className="h-3 w-3" />
+                  <span>Deleting items...</span>
+                </Badge>
+              )}
+            </div>
+          </div>
+        </TooltipProvider>
       </div>
 
       {/* Summary Card */}
@@ -190,11 +503,47 @@ export default function SyncHistoryDetail() {
             </div>
           </div>
 
-          {syncHistory.overwrite_mode && syncHistory.deletion_count > 0 && (
+          {/* Show deletion status for active syncs */}
+          {deletionStatus?.isDeleting && (
+            <Alert className="mt-4 border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950">
+              <Trash2 className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+              <AlertDescription>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <strong className="text-orange-700 dark:text-orange-300">Deleting items...</strong>
+                    {deletionStatus.total !== undefined && deletionStatus.deleted !== undefined && (
+                      <p className="text-sm text-orange-600 dark:text-orange-400 mt-1">
+                        Deleted {deletionStatus.deleted} of {deletionStatus.total} work items
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {/* Show deletion information for completed syncs or when deletion is not active */}
+          {syncHistory.overwrite_mode && syncHistory.deletion_count > 0 && !deletionStatus?.isDeleting && (
             <Alert className="mt-4">
               <AlertTriangle className="h-4 w-4" />
               <AlertDescription>
                 <strong>Overwrite Mode:</strong> {syncHistory.deletion_count} existing work items were deleted before syncing.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {/* Show preparing deletion message for active syncs with overwrite mode but no deletion yet */}
+          {syncHistory.overwrite_mode && 
+           syncHistory.deletion_count === 0 && 
+           (syncHistory.status === 'pending' || syncHistory.status === 'in_progress') &&
+           !deletionStatus?.isDeleting && (
+            <Alert className="mt-4 border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950">
+              <Trash2 className="h-4 w-4 text-orange-600 dark:text-orange-400" />
+              <AlertDescription>
+                <strong className="text-orange-700 dark:text-orange-300">Preparing deletion...</strong>
+                <p className="text-sm text-orange-600 dark:text-orange-400 mt-1">
+                  Checking for existing work items to delete before syncing.
+                </p>
               </AlertDescription>
             </Alert>
           )}
@@ -337,10 +686,18 @@ export default function SyncHistoryDetail() {
                                 <TableCell className="font-medium">{item.item_name}</TableCell>
                                 <TableCell>
                                   <Badge
-                                    variant={item.status === 'created' ? 'default' : 'destructive'}
+                                    variant={
+                                      item.status === 'created'
+                                        ? 'default'
+                                        : item.status === 'undone'
+                                          ? 'secondary'
+                                          : 'destructive'
+                                    }
                                   >
                                     {item.status === 'created' ? (
                                       <CheckCircle className="h-3 w-3 mr-1" />
+                                    ) : item.status === 'undone' ? (
+                                      <XCircle className="h-3 w-3 mr-1" />
                                     ) : (
                                       <XCircle className="h-3 w-3 mr-1" />
                                     )}
@@ -442,6 +799,16 @@ export default function SyncHistoryDetail() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Cancel Confirmation Modal */}
+      <CancelSyncModal
+        open={cancelModalOpen}
+        onOpenChange={setCancelModalOpen}
+        onConfirm={handleCancelConfirm}
+        isCancelling={cancelling}
+        projectName={syncHistory?.project_name}
+      />
+
     </div>
   );
 }

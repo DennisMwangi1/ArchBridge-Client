@@ -1,0 +1,156 @@
+Background Syncing with Cancel and Undo Implementation Plan
+Overview
+Transform the current synchronous SSE-based sync system into a background job queue system, enabling:
+
+Background syncing: Syncs run asynchronously without blocking HTTP connections
+Cancel syncs: Ability to cancel in-progress syncs
+Selective undo: Ability to undo specific work items from completed syncs
+Architecture Changes
+Current State
+Sync endpoint (POST /api/azure-devops/projects/:project/workitems) uses SSE for real-time progress
+Syncs are synchronous and block the HTTP connection
+Sync history tracks all created items with Azure DevOps IDs
+No job queue system exists
+Target State
+Syncs are queued as background jobs using BullMQ with Redis
+HTTP endpoint returns immediately with job ID
+Progress updates via polling or WebSocket (optional future enhancement)
+Cancel endpoint to stop in-progress jobs
+Undo endpoint to delete specific work items from completed syncs
+Implementation Steps
+1. Add Dependencies
+File: package.json
+
+Add bullmq for job queue management
+Add ioredis for Redis client
+Add @types/bullmq for TypeScript types
+2. Create Job Queue Infrastructure
+New File: src/services/syncQueue.ts
+
+Initialize BullMQ queue with Redis connection
+Define job data types for sync operations
+Configure job options (retries, timeouts, etc.)
+Export queue instance for use in controllers
+New File: src/services/syncWorker.ts
+
+Create BullMQ worker to process sync jobs
+Move sync logic from createWorkItems controller to worker
+Handle job cancellation signals
+Update sync history status during processing
+Emit progress events (stored in job data or via Redis pub/sub)
+3. Refactor Sync Controller
+File: src/controllers/azureDevOps/azureDevOpsWorkItems.ts
+
+Modify createWorkItems to queue a job instead of executing sync
+Return job ID and sync history ID immediately
+Keep validation and sync history creation logic
+Add new endpoint: GET /api/azure-devops/projects/:project/workitems/:jobId/status for polling job status
+4. Add Cancel Sync Endpoint
+File: src/controllers/azureDevOps/azureDevOpsWorkItems.ts
+
+Add cancelSync controller function
+Endpoint: POST /api/azure-devops/projects/:project/workitems/:jobId/cancel
+Cancel the BullMQ job
+Update sync history status to cancelled
+Create audit log entry for cancellation
+Handle graceful cancellation (stop processing new items, mark current item as cancelled)
+File: src/routes/api.ts
+
+Add route for cancel endpoint
+5. Add Undo Sync Functionality
+New File: src/controllers/azureDevOps/azureDevOpsUndo.ts
+
+Add undoSyncItems controller function
+Endpoint: POST /api/azure-devops/projects/:project/workitems/undo
+Accept sync history ID and array of item IDs to undo
+Query sync history items to get Azure DevOps IDs
+Delete work items in chunks (reuse existing deleteWorkItemsInChunks logic)
+Update sync history items status to undone
+Create audit log entry for undo operation
+Return deletion summary
+File: src/routes/api.ts
+
+Add route for undo endpoint
+6. Update Sync History Storage
+File: src/services/syncHistoryStorage.ts
+
+Add method to update sync history item status (for marking items as undone)
+Add method to query sync history items by Azure DevOps ID
+Add method to get all created items for a sync history (for undo operations)
+7. Update Sync Worker for Cancellation
+File: src/services/syncWorker.ts
+
+Check for cancellation signal before processing each item
+Use BullMQ job's isCancelled() method
+When cancelled, update sync history to cancelled status
+Stop processing remaining items gracefully
+Create audit log for cancellation
+8. Add Job Status Endpoint
+File: src/controllers/azureDevOps/azureDevOpsWorkItems.ts
+
+Add getSyncJobStatus controller function
+Endpoint: GET /api/azure-devops/projects/:project/workitems/:jobId/status
+Query BullMQ job status
+Return job state, progress, and sync history ID
+Include current item being processed (if available)
+File: src/routes/api.ts
+
+Add route for job status endpoint
+9. Environment Configuration
+File: .env.example (if exists) or documentation
+
+Add REDIS_URL or REDIS_HOST, REDIS_PORT, REDIS_PASSWORD configuration
+Document Redis connection requirements
+10. Database Schema Updates (if needed)
+File: Check supabase-sync-history-migration.sql or create new migration
+
+Verify sync_history_items table has status field that supports undone status
+If not, add migration to support undone status in sync_history_items.status
+Key Implementation Details
+Job Queue Setup
+Queue name: sync-workflow
+Job data structure:
+{
+  syncHistoryId: string;
+  project: string;
+  configId?: string;
+  sourceConfigId?: string;
+  epics: Component[];
+  fieldMappingConfigId?: string;
+  processTemplateTemplateName?: string;
+  overwrite: boolean;
+}
+Cancellation Handling
+Worker checks job.isCancelled() before each item creation
+On cancellation, update sync history status to cancelled
+Do not create new items after cancellation signal
+Mark current item (if any) as cancelled in sync history
+Undo Implementation
+Query sync_history_items for the sync history ID
+Filter by item IDs provided in request
+Extract Azure DevOps IDs from items
+Delete work items using existing deleteWorkItemsInChunks function
+Update item statuses to undone in sync history items
+Track undo operation in audit logs
+Files to Modify
+package.json - Add dependencies
+src/controllers/azureDevOps/azureDevOpsWorkItems.ts - Refactor to queue jobs, add cancel/status endpoints
+src/routes/api.ts - Add new routes
+src/services/syncHistoryStorage.ts - Add undo-related methods
+src/services/syncWorker.ts - NEW - Background worker for processing syncs
+src/services/syncQueue.ts - NEW - Job queue setup
+src/controllers/azureDevOps/azureDevOpsUndo.ts - NEW - Undo functionality
+Testing Considerations
+Test job queuing and immediate response
+Test job cancellation mid-sync
+Test undo of specific items
+Test undo of items from different syncs
+Test error handling when Redis is unavailable
+Test job retry logic
+Test concurrent syncs
+Migration Path
+Deploy Redis infrastructure (or use existing Redis service)
+Deploy code changes
+Existing SSE-based syncs will continue to work until frontend is updated
+Frontend can gradually migrate to polling job status endpoint
+Eventually deprecate SSE endpoint (optional)

@@ -24,8 +24,8 @@ const navItems: NavItem[] = [
     icon: <Settings className="w-5 h-5" />,
   },
   {
-    title: 'Sync History',
-    href: '/sync-history',
+    title: 'Sync Management',
+    href: '/sync-management',
     icon: <History className="w-5 h-5" />,
   },
   {
@@ -68,7 +68,7 @@ const SidebarContent = ({ onLinkClick }: { onLinkClick?: () => void }) => {
             const isActive =
             location.pathname === item.href ||
             (item.href === '/configurations' && location.pathname.startsWith('/configurations')) ||
-            (item.href === '/sync-history' && location.pathname.startsWith('/sync-history')) ||
+            (item.href === '/sync-management' && location.pathname.startsWith('/sync-management')) ||
             (item.href === '/audit-logs' && location.pathname.startsWith('/audit-logs')) ||
             (item.href === '/field-mapping' && location.pathname.startsWith('/field-mapping'));
 
@@ -141,8 +141,8 @@ export const DashboardLayout = () => {
               {location.pathname === '/configurations' && 'System Configurations'}
               {location.pathname.startsWith('/configurations/ardoq') && 'Ardoq Configuration'}
               {location.pathname.startsWith('/configurations/azure-devops') && 'Azure DevOps Configuration'}
-              {location.pathname === '/sync-history' && 'Sync History'}
-              {location.pathname.startsWith('/sync-history/') && 'Sync History Details'}
+              {location.pathname === '/sync-management' && 'Sync Management'}
+              {location.pathname.startsWith('/sync-management/') && 'Sync Management Details'}
               {location.pathname === '/audit-logs' && 'Audit Logs'}
               {location.pathname === '/field-mapping' && 'Field Mapping'}
             </h2>

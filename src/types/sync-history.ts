@@ -7,9 +7,9 @@ export interface ApiResponse<T> {
   error?: string;
 }
 
-export type SyncStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'cancelled';
+export type SyncStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'cancelled' | 'paused';
 export type ItemType = 'epic' | 'feature' | 'user_story';
-export type ItemStatus = 'created' | 'failed' | 'skipped';
+export type ItemStatus = 'created' | 'failed' | 'skipped' | 'undone';
 export type ActionType =
   | 'sync_started'
   | 'sync_completed'
@@ -45,6 +45,7 @@ export interface SyncHistory {
   duration_ms?: number;
   error_message?: string;
   user_id?: string;
+  jobId?: string;
   created_at: string;
   updated_at: string;
 }

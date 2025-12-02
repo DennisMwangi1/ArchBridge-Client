@@ -13,7 +13,7 @@ import type {
 
 // Query Keys
 export const syncHistoryKeys = {
-  all: ['sync-history'] as const,
+  all: ['sync-management'] as const,
   lists: () => [...syncHistoryKeys.all, 'list'] as const,
   list: (filters?: SyncHistoryFilters) => [...syncHistoryKeys.lists(), filters] as const,
   details: () => [...syncHistoryKeys.all, 'detail'] as const,

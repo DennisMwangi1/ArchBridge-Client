@@ -2,10 +2,10 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { CheckCircle, Loader2, AlertCircle, ExternalLink, X, Copy, Sparkles, Trophy, Clock, Package, Layers, FileText, Zap, ChevronDown, ChevronRight, History } from 'lucide-react';
 import { useSync, HierarchyItem } from '@/contexts/SyncContext';
 import { useConnection } from '@/contexts/ConnectionContext';
-import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
 import { useSyncAzureDevOpsWorkItems, ItemProgress } from '@/hooks/useAzureDevOps';
 import { transformHierarchyToSyncFormat } from '@/lib/sync-helpers';
@@ -164,6 +164,7 @@ export const SyncPanel = () => {
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set());
   const [showProgressTree, setShowProgressTree] = useState(false);
   const [completionTimestamp, setCompletionTimestamp] = useState<Date | null>(null);
+  const [deletionCompleted, setDeletionCompleted] = useState(false);
 
   const {
     isSyncing,
@@ -171,27 +172,41 @@ export const SyncPanel = () => {
     summary,
     error: syncError,
     deletionProgress,
+    jobId,
+    jobState,
+    currentItem,
     sync,
     cancel,
     reset,
   } = useSyncAzureDevOpsWorkItems();
 
-  // Auto-expand all epics when sync starts
+  // Track deletion completion
   useEffect(() => {
-    if (isSyncing) {
-      const epics = hierarchyData.filter(
-        (item) => item.type === 'epic' && selectedHierarchyItems.includes(item.id)
-      );
-      setExpandedNodes(new Set(epics.map((e) => e.id)));
-      setShowProgressTree(true);
+    if (deletionProgress?.isDeleting === false && deletionProgress?.deleted > 0 && !deletionCompleted) {
+      // Deletion just completed
+      setDeletionCompleted(true);
+    } else if (deletionProgress?.isDeleting === true) {
+      // Reset when deletion starts again
+      setDeletionCompleted(false);
     }
-  }, [isSyncing, hierarchyData, selectedHierarchyItems]);
+  }, [deletionProgress?.isDeleting, deletionProgress?.deleted, deletionCompleted]);
 
-  // Track completion timestamp and collapse progress tree
+  // Navigate to sync management after deletion completes and user sees completion message
+  useEffect(() => {
+    if (deletionCompleted && isSyncing && !deletionProgress?.isDeleting) {
+      // Deletion completed, sync is starting, show completion message then navigate
+      const timer = setTimeout(() => {
+        navigate('/sync-management');
+      }, 3000); // 3 second delay after showing completion
+
+      return () => clearTimeout(timer);
+    }
+  }, [deletionCompleted, isSyncing, deletionProgress?.isDeleting, navigate]);
+
+  // Track completion timestamp
   useEffect(() => {
     if (summary && !isSyncing) {
       setCompletionTimestamp(new Date());
-      setShowProgressTree(false);
     }
   }, [summary, isSyncing]);
 
@@ -422,95 +437,69 @@ User Stories: ${summary.userStories.created}/${summary.userStories.total}`;
             </div>
           </div>
 
-          {deletionProgress?.isDeleting && (
-            <div className="space-y-3 p-4 bg-orange-50 dark:bg-orange-950 rounded-lg border border-orange-200 dark:border-orange-800">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Loader2 className="w-5 h-5 animate-spin text-orange-600 dark:text-orange-400" />
-                  <p className="text-sm font-medium text-orange-700 dark:text-orange-300">
-                    Deleting existing work items...
+          {deletionCompleted && !deletionProgress?.isDeleting && (
+            <div className="space-y-3 p-4 bg-green-50 dark:bg-green-950 rounded-lg border border-green-200 dark:border-green-800">
+              <div className="flex items-center gap-3">
+                <CheckCircle className="w-5 h-5 text-green-600 dark:text-green-400" />
+                <div className="flex-1">
+                  <p className="text-sm font-medium text-green-700 dark:text-green-300">
+                    Deletion completed successfully
+                  </p>
+                  <p className="text-xs text-green-600 dark:text-green-400 mt-1">
+                    {deletionProgress?.deleted || 0} work items deleted. Sync is now in progress...
                   </p>
                 </div>
-                <Button variant="outline" size="sm" onClick={cancel}>
-                  <X className="w-4 h-4 mr-2" />
-                  Cancel
-                </Button>
               </div>
-              {deletionProgress.total > 0 && (
-                <>
-                  <Progress
-                    value={(deletionProgress.deleted / deletionProgress.total) * 100}
-                    className="h-2 transition-all duration-300"
-                  />
-                  <div className="flex items-center justify-between text-xs text-orange-600 dark:text-orange-400">
-                    <span>
-                      Deleted {deletionProgress.deleted} of {deletionProgress.total} work items
-                    </span>
-                    {deletionProgress.totalChunks > 0 && (
-                      <span>
-                        Chunk {deletionProgress.currentChunk} of {deletionProgress.totalChunks}
-                      </span>
-                    )}
-                  </div>
-                </>
-              )}
-              {deletionProgress.error && (
-                <Alert variant="destructive">
-                  <AlertCircle className="h-4 w-4" />
-                  <AlertDescription>{deletionProgress.error}</AlertDescription>
-                </Alert>
-              )}
             </div>
           )}
 
-          {isSyncing && !deletionProgress?.isDeleting && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Loader2 className="w-5 h-5 animate-spin text-primary" />
-                  <p className="text-sm font-medium text-foreground">Syncing work items...</p>
+          {deletionCompleted && !deletionProgress?.isDeleting && isSyncing && (
+            <div className="space-y-3 p-4 bg-blue-50 dark:bg-blue-950 rounded-lg border border-blue-200 dark:border-blue-800">
+              <div className="flex items-center gap-3">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600 dark:text-blue-400" />
+                <div className="flex-1">
+                  <p className="text-sm font-medium text-blue-700 dark:text-blue-300">
+                    Sync is in progress...
+                  </p>
+                  <p className="text-xs text-blue-600 dark:text-blue-400 mt-1">
+                    You can view the synchronization progress in the Sync Management page. Redirecting automatically...
+                  </p>
                 </div>
-                <Button variant="outline" size="sm" onClick={cancel}>
-                  <X className="w-4 h-4 mr-2" />
-                  Cancel
-                </Button>
               </div>
-              <Progress value={progressPercentage} className="h-2 transition-all duration-300" />
-              <p className="text-xs text-muted-foreground text-right">
-                {createdCount + failedCount} of {totalItems} items processed ({Math.round(progressPercentage)}%)
-              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate('/sync-management')}
+                className="w-full"
+              >
+                <History className="w-4 h-4 mr-2" />
+                Go to Sync Management
+              </Button>
             </div>
           )}
 
-          {((isSyncing && showProgressTree) || (syncComplete && showProgressTree)) && epics.length > 0 && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="font-semibold text-foreground">Progress:</h4>
-                {syncComplete && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setShowProgressTree(!showProgressTree)}
-                  >
-                    {showProgressTree ? 'Hide Details' : 'Show Details'}
-                  </Button>
-                )}
+          {!deletionCompleted && !deletionProgress?.isDeleting && isSyncing && (
+            <div className="space-y-3 p-4 bg-blue-50 dark:bg-blue-950 rounded-lg border border-blue-200 dark:border-blue-800">
+              <div className="flex items-center gap-3">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600 dark:text-blue-400" />
+                <div className="flex-1">
+                  <p className="text-sm font-medium text-blue-700 dark:text-blue-300">
+                    Sync is in progress...
+                  </p>
+                  <p className="text-xs text-blue-600 dark:text-blue-400 mt-1">
+                    You can view the synchronization progress in the Sync Management page.
+                  </p>
+                </div>
               </div>
-              <div className="border rounded-lg p-4 max-h-96 overflow-y-auto">
-                {epics.map((epic) => (
-                  <ProgressNode
-                    key={epic.id}
-                    item={epic}
-                    progress={getItemProgress(epic.id)}
-                    level={0}
-                    children={selectedItems.filter((i) => i.parentId === epic.id)}
-                    allItems={selectedItems}
-                    expandedNodes={expandedNodes}
-                    onToggleExpand={handleToggleExpand}
-                    getItemProgress={getItemProgress}
-                  />
-                ))}
-              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => navigate('/sync-management')}
+                className="w-full"
+              >
+                <History className="w-4 h-4 mr-2" />
+                Go to Sync Management
+              </Button>
             </div>
           )}
 
@@ -526,7 +515,19 @@ User Stories: ${summary.userStories.created}/${summary.userStories.total}`;
 
           {syncComplete && summary && (
             <div className="space-y-6 animate-fade-in">
-              {syncSuccessful ? (
+              {jobState === 'cancelled' ? (
+                <div className="space-y-4 animate-fade-in">
+                  <div className="flex items-center gap-3 p-4 bg-warning/10 rounded-lg border border-warning/20">
+                    <AlertCircle className="w-6 h-6 text-warning" />
+                    <div>
+                      <p className="font-semibold text-warning">Sync Cancelled</p>
+                      <p className="text-sm text-warning/80">
+                        The sync operation was cancelled. Some items may have been created before cancellation.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : syncSuccessful ? (
                 <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-950 dark:to-emerald-950 border-2 border-green-200 dark:border-green-800 p-8 animate-scale-in">
                   <div className="absolute top-0 right-0 w-32 h-32 bg-green-200 dark:bg-green-800 rounded-full blur-3xl opacity-20"></div>
                   <div className="relative flex flex-col items-center text-center space-y-4">
@@ -668,7 +669,7 @@ User Stories: ${summary.userStories.created}/${summary.userStories.total}`;
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={() => navigate('/sync-history')}
+                    onClick={() => navigate('/sync-management')}
                     className="flex-1"
                   >
                     <History className="w-4 h-4 mr-2" />

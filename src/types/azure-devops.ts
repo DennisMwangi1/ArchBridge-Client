@@ -67,13 +67,13 @@ export interface TestConnectionResponse {
 export interface CreateProjectRequest {
   name: string;
   description?: string;
-  visibility?: 'private' | 'public';
+  visibility?: "private" | "public";
   capabilities?: {
     processTemplate?: {
       templateTypeId: string;
     };
     versioncontrol?: {
-      sourceControlType: 'Git' | 'Tfvc';
+      sourceControlType: "Git" | "Tfvc";
     };
   };
 }
@@ -111,20 +111,20 @@ export interface ProcessTemplate {
 
 // Sync Progress Types
 export type SyncEventType =
-  | 'epic:created'
-  | 'feature:created'
-  | 'userstory:created'
-  | 'epic:failed'
-  | 'feature:failed'
-  | 'userstory:failed'
-  | 'sync:complete'
-  | 'sync:error'
-  | 'overwrite:started'
-  | 'overwrite:deleting'
-  | 'overwrite:progress'
-  | 'overwrite:deleted'
-  | 'overwrite:no-items'
-  | 'overwrite:error';
+  | "epic:created"
+  | "feature:created"
+  | "userstory:created"
+  | "epic:failed"
+  | "feature:failed"
+  | "userstory:failed"
+  | "sync:complete"
+  | "sync:error"
+  | "overwrite:started"
+  | "overwrite:deleting"
+  | "overwrite:progress"
+  | "overwrite:deleted"
+  | "overwrite:no-items"
+  | "overwrite:error";
 
 export interface SyncSuccessEventData {
   ardoqId: string;
@@ -277,3 +277,65 @@ export interface WorkItemsCheckResponse {
   workItemIds: number[];
 }
 
+// Job Queue Types
+export type JobState =
+  | "waiting"
+  | "active"
+  | "completed"
+  | "failed"
+  | "delayed"
+  | "cancelled"
+  | "paused";
+
+export interface SyncJobResponse {
+  jobId: string;
+  syncHistoryId: string;
+}
+
+export interface SyncJobStatus {
+  jobId: string;
+  syncHistoryId: string;
+  state: JobState;
+  progress: {
+    total: number;
+    completed: number;
+    failed: number;
+    current?: {
+      ardoqId: string;
+      name: string;
+      type: "epic" | "feature" | "userStory";
+    };
+  };
+  deletion?: {
+    isDeleting: boolean;
+    total: number;
+    deleted: number;
+    currentChunk: number;
+    totalChunks: number;
+    error?: string;
+  };
+  result?: {
+    summary: SyncSummary;
+    error?: string;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UndoSyncRequest {
+  syncHistoryId: string;
+  itemIds: string[];
+}
+
+export interface UndoSyncError {
+  itemId: string;
+  itemName: string;
+  error: string;
+}
+
+export interface UndoSyncResponse {
+  deleted: number;
+  failed: number;
+  errors?: UndoSyncError[];
+  syncHistoryId: string;
+}

@@ -78,7 +78,7 @@ export const syncHistoryApi = {
     filters?: SyncHistoryFilters
   ): Promise<SyncHistoryListResponse> => {
     const query = buildQueryString(filters);
-    const response = await fetchApi<SyncHistoryListResponse>(`/sync-history${query}`);
+    const response = await fetchApi<SyncHistoryListResponse>(`/sync-management${query}`);
     if (!response.success) {
       return {
         success: false,
@@ -99,7 +99,7 @@ export const syncHistoryApi = {
    * Get detailed sync history record by ID
    */
   getSyncHistory: async (id: string): Promise<SyncHistoryResponse> => {
-    const response = await fetchApi<SyncHistoryResponse>(`/sync-history/${id}`);
+    const response = await fetchApi<SyncHistoryResponse>(`/sync-management/${id}`);
     if (!response.success) {
       throw new Error(response.error || 'Failed to fetch sync history');
     }
@@ -115,7 +115,7 @@ export const syncHistoryApi = {
     filters?: SyncHistoryItemsFilters
   ): Promise<SyncHistoryItemsResponse> => {
     const query = buildQueryString(filters);
-    const response = await fetchApi<SyncHistoryItemsResponse>(`/sync-history/${id}/items${query}`);
+    const response = await fetchApi<SyncHistoryItemsResponse>(`/sync-management/${id}/items${query}`);
     if (!response.success) {
       return {
         success: false,
@@ -143,7 +143,7 @@ export const syncHistoryApi = {
     if (startDate) params.start_date = startDate;
     if (endDate) params.end_date = endDate;
     const query = buildQueryString(params);
-    const response = await fetchApi<SyncHistoryStatsResponse>(`/sync-history/stats${query}`);
+    const response = await fetchApi<SyncHistoryStatsResponse>(`/sync-management/stats${query}`);
     if (!response.success || !response.data) {
       throw new Error(response.error || 'Failed to fetch sync history stats');
     }

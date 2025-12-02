@@ -1,6 +1,6 @@
-import { useState, useCallback, useRef } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { azureDevOpsApi } from '@/lib/api/azure-devops';
+import { useState, useCallback, useRef, useEffect } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { azureDevOpsApi } from "@/lib/api/azure-devops";
 import type {
   ConfigurationCreateRequest,
   ConfigurationUpdateRequest,
@@ -19,14 +19,23 @@ import type {
   WorkItemsCheckResponse,
   OverwriteProgressEventData,
   OverwriteErrorEventData,
-} from '@/types/azure-devops';
+  SyncJobResponse,
+  SyncJobStatus,
+  JobState,
+  UndoSyncRequest,
+  UndoSyncResponse,
+} from "@/types/azure-devops";
 
 // Query Keys
 export const azureDevOpsKeys = {
-  all: ['azure-devops'] as const,
-  configurations: () => [...azureDevOpsKeys.all, 'configurations'] as const,
-  configuration: (id: string) => [...azureDevOpsKeys.configurations(), id] as const,
-  activeConfiguration: () => [...azureDevOpsKeys.configurations(), 'active'] as const,
+  all: ["azure-devops"] as const,
+  configurations: () => [...azureDevOpsKeys.all, "configurations"] as const,
+  configuration: (id: string) =>
+    [...azureDevOpsKeys.configurations(), id] as const,
+  activeConfiguration: () =>
+    [...azureDevOpsKeys.configurations(), "active"] as const,
+  syncJob: (projectName: string, jobId: string) =>
+    [...azureDevOpsKeys.all, "sync-job", projectName, jobId] as const,
 };
 
 // Configuration Hooks
@@ -37,7 +46,7 @@ export function useAzureDevOpsConfigurations(configId?: string) {
     queryFn: async () => {
       const response = await azureDevOpsApi.listConfigurations(configId);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to fetch configurations');
+        throw new Error(response.error || "Failed to fetch configurations");
       }
       return response.data;
     },
@@ -50,7 +59,7 @@ export function useAzureDevOpsConfiguration(id: string) {
     queryFn: async () => {
       const response = await azureDevOpsApi.getConfiguration(id);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to fetch configuration');
+        throw new Error(response.error || "Failed to fetch configuration");
       }
       return response.data;
     },
@@ -64,7 +73,9 @@ export function useActiveAzureDevOpsConfiguration() {
     queryFn: async () => {
       const response = await azureDevOpsApi.getActiveConfiguration();
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to fetch active configuration');
+        throw new Error(
+          response.error || "Failed to fetch active configuration"
+        );
       }
       return response.data;
     },
@@ -78,13 +89,17 @@ export function useCreateAzureDevOpsConfiguration() {
     mutationFn: async (config: ConfigurationCreateRequest) => {
       const response = await azureDevOpsApi.createConfiguration(config);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to create configuration');
+        throw new Error(response.error || "Failed to create configuration");
       }
       return response.data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.configurations() });
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.activeConfiguration() });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.configurations(),
+      });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.activeConfiguration(),
+      });
     },
   });
 }
@@ -102,14 +117,20 @@ export function useUpdateAzureDevOpsConfiguration() {
     }) => {
       const response = await azureDevOpsApi.updateConfiguration(id, config);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to update configuration');
+        throw new Error(response.error || "Failed to update configuration");
       }
       return response.data;
     },
     onSuccess: (data, variables) => {
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.configurations() });
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.configuration(variables.id) });
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.activeConfiguration() });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.configurations(),
+      });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.configuration(variables.id),
+      });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.activeConfiguration(),
+      });
     },
   });
 }
@@ -121,13 +142,17 @@ export function useDeleteAzureDevOpsConfiguration() {
     mutationFn: async (id: string) => {
       const response = await azureDevOpsApi.deleteConfiguration(id);
       if (!response.success) {
-        throw new Error(response.error || 'Failed to delete configuration');
+        throw new Error(response.error || "Failed to delete configuration");
       }
       return response;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.configurations() });
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.activeConfiguration() });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.configurations(),
+      });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.activeConfiguration(),
+      });
     },
   });
 }
@@ -139,13 +164,17 @@ export function useActivateAzureDevOpsConfiguration() {
     mutationFn: async (id: string) => {
       const response = await azureDevOpsApi.activateConfiguration(id);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to activate configuration');
+        throw new Error(response.error || "Failed to activate configuration");
       }
       return response.data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.configurations() });
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.activeConfiguration() });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.configurations(),
+      });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.activeConfiguration(),
+      });
     },
   });
 }
@@ -157,7 +186,7 @@ export function useTestAzureDevOpsConnection() {
     mutationFn: async (configId?: string) => {
       const response = await azureDevOpsApi.testConnection(configId);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to test connection');
+        throw new Error(response.error || "Failed to test connection");
       }
       return response.data;
     },
@@ -169,7 +198,9 @@ export function useTestAzureDevOpsConnection() {
           data.configuration
         );
       }
-      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.configurations() });
+      queryClient.invalidateQueries({
+        queryKey: azureDevOpsKeys.configurations(),
+      });
     },
   });
 }
@@ -178,11 +209,11 @@ export function useTestAzureDevOpsConnection() {
 
 export function useProcessTemplates(configId?: string) {
   return useQuery({
-    queryKey: [...azureDevOpsKeys.all, 'process-templates', configId],
+    queryKey: [...azureDevOpsKeys.all, "process-templates", configId],
     queryFn: async () => {
       const response = await azureDevOpsApi.listProcessTemplates(configId);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to fetch process templates');
+        throw new Error(response.error || "Failed to fetch process templates");
       }
       return response.data;
     },
@@ -202,7 +233,7 @@ export function useCreateAzureDevOpsProject() {
     }) => {
       const response = await azureDevOpsApi.createProject(project, configId);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to create project');
+        throw new Error(response.error || "Failed to create project");
       }
       return response.data;
     },
@@ -211,11 +242,11 @@ export function useCreateAzureDevOpsProject() {
 
 export function useListAzureDevOpsProjects(configId?: string) {
   return useQuery({
-    queryKey: [...azureDevOpsKeys.all, 'projects', configId],
+    queryKey: [...azureDevOpsKeys.all, "projects", configId],
     queryFn: async () => {
       const response = await azureDevOpsApi.listProjects(configId);
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to fetch projects');
+        throw new Error(response.error || "Failed to fetch projects");
       }
       return response.data;
     },
@@ -223,16 +254,27 @@ export function useListAzureDevOpsProjects(configId?: string) {
   });
 }
 
-export function useCheckWorkItems(projectName: string | undefined, configId?: string) {
+export function useCheckWorkItems(
+  projectName: string | undefined,
+  configId?: string
+) {
   return useQuery({
-    queryKey: [...azureDevOpsKeys.all, 'work-items-check', projectName, configId],
+    queryKey: [
+      ...azureDevOpsKeys.all,
+      "work-items-check",
+      projectName,
+      configId,
+    ],
     queryFn: async () => {
       if (!projectName) {
-        throw new Error('Project name is required');
+        throw new Error("Project name is required");
       }
-      const response = await azureDevOpsApi.checkWorkItems(projectName, configId);
+      const response = await azureDevOpsApi.checkWorkItems(
+        projectName,
+        configId
+      );
       if (!response.success || !response.data) {
-        throw new Error(response.error || 'Failed to check work items');
+        throw new Error(response.error || "Failed to check work items");
       }
       return response.data;
     },
@@ -242,7 +284,7 @@ export function useCheckWorkItems(projectName: string | undefined, configId?: st
 
 // Sync Hooks
 
-export type ItemStatus = 'pending' | 'creating' | 'created' | 'failed';
+export type ItemStatus = "pending" | "creating" | "created" | "failed";
 
 export interface ItemProgress {
   ardoqId: string;
@@ -268,6 +310,26 @@ export interface SyncProgressState {
   summary: SyncSummary | null;
   error: string | null;
   deletionProgress: DeletionProgress | null;
+  jobId: string | null;
+  syncHistoryId: string | null;
+  jobState: JobState | null;
+  projectName: string | null;
+  currentItem: { ardoqId: string; name: string; type: string } | null;
+}
+
+// Helper function to check if job is in terminal state
+function isTerminalState(state: JobState | null): boolean {
+  return state === "completed" || state === "failed" || state === "cancelled";
+}
+
+// Helper function to check if job is active
+function isActiveJob(state: JobState | null): boolean {
+  return (
+    state === "waiting" ||
+    state === "active" ||
+    state === "delayed" ||
+    state === "paused"
+  );
 }
 
 export function useSyncAzureDevOpsWorkItems() {
@@ -277,9 +339,137 @@ export function useSyncAzureDevOpsWorkItems() {
     summary: null,
     error: null,
     deletionProgress: null,
+    jobId: null,
+    syncHistoryId: null,
+    jobState: null,
+    projectName: null,
+    currentItem: null,
   });
 
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Poll job status using TanStack Query
+  const jobQueryKey =
+    state.jobId && state.projectName
+      ? azureDevOpsKeys.syncJob(state.projectName, state.jobId)
+      : ["sync-job", null];
+
+  const { data: jobStatusData } = useQuery({
+    queryKey: jobQueryKey,
+    queryFn: async () => {
+      // Extract projectName and jobId from query key
+      // Query key structure: ['azure-devops', 'sync-job', projectName, jobId]
+      const projectName = jobQueryKey[2];
+      const jobId = jobQueryKey[3];
+      if (
+        !projectName ||
+        !jobId ||
+        typeof projectName !== "string" ||
+        typeof jobId !== "string"
+      ) {
+        return null;
+      }
+      const response = await azureDevOpsApi.getSyncJobStatus(
+        projectName,
+        jobId
+      );
+      if (!response.success || !response.data) {
+        throw new Error(response.error || "Failed to get job status");
+      }
+      return response.data;
+    },
+    enabled:
+      !!state.jobId && !!state.projectName && isActiveJob(state.jobState),
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data || isTerminalState(data.state)) {
+        return false; // Stop polling for terminal states
+      }
+      // Continue polling for paused jobs to detect resume
+      return 2000; // Poll every 2 seconds
+    },
+  });
+
+  // Update state when job status changes
+  useEffect(() => {
+    if (jobStatusData) {
+      setState((prev) => {
+        // Update deletion progress if provided
+        const deletionProgress = jobStatusData.deletion
+          ? {
+              isDeleting: jobStatusData.deletion.isDeleting,
+              total: jobStatusData.deletion.total,
+              deleted: jobStatusData.deletion.deleted,
+              currentChunk: jobStatusData.deletion.currentChunk,
+              totalChunks: jobStatusData.deletion.totalChunks,
+              error: jobStatusData.deletion.error || null,
+            }
+          : null;
+
+        // Update summary when job completes
+        if (
+          jobStatusData.state === "completed" &&
+          jobStatusData.result?.summary
+        ) {
+          return {
+            ...prev,
+            isSyncing: false,
+            summary: jobStatusData.result.summary,
+            jobState: jobStatusData.state,
+            currentItem: null,
+            deletionProgress: null, // Clear deletion progress when completed
+          };
+        }
+
+        // Handle errors
+        if (jobStatusData.state === "failed") {
+          return {
+            ...prev,
+            isSyncing: false,
+            error: jobStatusData.result?.error || "Sync job failed",
+            jobState: jobStatusData.state,
+            currentItem: null,
+            deletionProgress: deletionProgress || prev.deletionProgress,
+          };
+        }
+
+        // Handle cancellation
+        if (jobStatusData.state === "cancelled") {
+          return {
+            ...prev,
+            isSyncing: false,
+            jobState: jobStatusData.state,
+            currentItem: null,
+            deletionProgress: null, // Clear deletion progress when cancelled
+          };
+        }
+
+        // Handle paused state
+        if (jobStatusData.state === "paused") {
+          return {
+            ...prev,
+            jobState: jobStatusData.state,
+            isSyncing: true, // Still syncing, just paused
+            currentItem: jobStatusData.progress?.current || null,
+            deletionProgress: deletionProgress || prev.deletionProgress,
+          };
+        }
+
+        // Update progress and current item
+        return {
+          ...prev,
+          jobState: jobStatusData.state,
+          isSyncing:
+            jobStatusData.state === "waiting" ||
+            jobStatusData.state === "active" ||
+            jobStatusData.state === "delayed" ||
+            jobStatusData.state === "paused",
+          currentItem: jobStatusData.progress?.current || null,
+          deletionProgress: deletionProgress || prev.deletionProgress,
+        };
+      });
+    }
+  }, [jobStatusData]);
 
   const sync = useCallback(
     async (
@@ -295,185 +485,81 @@ export function useSyncAzureDevOpsWorkItems() {
         summary: null,
         error: null,
         deletionProgress: null,
+        jobId: null,
+        syncHistoryId: null,
+        jobState: "waiting",
+        projectName,
+        currentItem: null,
       });
 
-      // Create abort controller for cancellation
-      abortControllerRef.current = new AbortController();
-
       try {
-        await azureDevOpsApi.syncWorkItems(
+        // Queue the sync job
+        const response = await azureDevOpsApi.syncWorkItemsQueue(
           projectName,
           request,
           configId,
-          {
-            onEvent: (event: SyncEvent) => {
-              setState((prev) => {
-                const newProgress = new Map(prev.itemProgress);
-
-                // Handle overwrite/deletion events
-                if (event.type === 'overwrite:started') {
-                  return {
-                    ...prev,
-                    deletionProgress: {
-                      isDeleting: true,
-                      total: 0,
-                      deleted: 0,
-                      currentChunk: 0,
-                      totalChunks: 0,
-                      error: null,
-                    },
-                  };
-                } else if (event.type === 'overwrite:deleting') {
-                  const data = event.data as { count: number };
-                  return {
-                    ...prev,
-                    deletionProgress: {
-                      isDeleting: true,
-                      total: data.count,
-                      deleted: 0,
-                      currentChunk: 0,
-                      totalChunks: Math.ceil(data.count / 20),
-                      error: null,
-                    },
-                  };
-                } else if (event.type === 'overwrite:progress') {
-                  const data = event.data as OverwriteProgressEventData;
-                  return {
-                    ...prev,
-                    deletionProgress: {
-                      isDeleting: true,
-                      total: data.total,
-                      deleted: data.deleted,
-                      currentChunk: data.currentChunk,
-                      totalChunks: data.totalChunks,
-                      error: null,
-                    },
-                  };
-                } else if (event.type === 'overwrite:deleted') {
-                  return {
-                    ...prev,
-                    deletionProgress: {
-                      isDeleting: false,
-                      total: prev.deletionProgress?.total || 0,
-                      deleted: prev.deletionProgress?.total || 0,
-                      currentChunk: prev.deletionProgress?.totalChunks || 0,
-                      totalChunks: prev.deletionProgress?.totalChunks || 0,
-                      error: null,
-                    },
-                  };
-                } else if (event.type === 'overwrite:no-items') {
-                  return {
-                    ...prev,
-                    deletionProgress: {
-                      isDeleting: false,
-                      total: 0,
-                      deleted: 0,
-                      currentChunk: 0,
-                      totalChunks: 0,
-                      error: null,
-                    },
-                  };
-                } else if (event.type === 'overwrite:error') {
-                  const data = event.data as OverwriteErrorEventData;
-                  return {
-                    ...prev,
-                    isSyncing: false,
-                    deletionProgress: prev.deletionProgress
-                      ? {
-                          ...prev.deletionProgress,
-                          isDeleting: false,
-                          error: data.error,
-                        }
-                      : null,
-                    error: data.error,
-                  };
-                }
-
-                // Handle work item creation events
-                if (
-                  event.type === 'epic:created' ||
-                  event.type === 'feature:created' ||
-                  event.type === 'userstory:created'
-                ) {
-                  const data = event.data as SyncSuccessEventData;
-                  newProgress.set(data.ardoqId, {
-                    ardoqId: data.ardoqId,
-                    name: data.name,
-                    status: 'created',
-                    azureDevOpsId: data.azureDevOpsId,
-                    azureDevOpsUrl: data.azureDevOpsUrl,
-                  });
-                } else if (
-                  event.type === 'epic:failed' ||
-                  event.type === 'feature:failed' ||
-                  event.type === 'userstory:failed'
-                ) {
-                  const data = event.data as SyncFailureEventData;
-                  newProgress.set(data.ardoqId, {
-                    ardoqId: data.ardoqId,
-                    name: data.name,
-                    status: 'failed',
-                    error: data.error,
-                  });
-                } else if (event.type === 'sync:complete') {
-                  const data = event.data as SyncCompleteEventData;
-                  return {
-                    ...prev,
-                    isSyncing: false,
-                    summary: data.summary,
-                    deletionProgress: null, // Clear deletion progress after sync completes
-                  };
-                } else if (event.type === 'sync:error') {
-                  const data = event.data as SyncErrorEventData;
-                  return {
-                    ...prev,
-                    isSyncing: false,
-                    error: data.error,
-                  };
-                }
-
-                return {
-                  ...prev,
-                  itemProgress: newProgress,
-                };
-              });
-            },
-            onError: (error: Error) => {
-              setState((prev) => ({
-                ...prev,
-                isSyncing: false,
-                error: error.message,
-              }));
-            },
-            onComplete: () => {
-              setState((prev) => ({
-                ...prev,
-                isSyncing: false,
-              }));
-            },
-          },
           overwrite
         );
+
+        if (!response.success || !response.data) {
+          throw new Error(response.error || "Failed to queue sync job");
+        }
+
+        const { jobId, syncHistoryId } = response.data;
+
+        // Update state with job info - polling will start automatically via useEffect
+        setState((prev) => ({
+          ...prev,
+          jobId,
+          syncHistoryId,
+          jobState: "waiting",
+          projectName,
+        }));
       } catch (error) {
         setState((prev) => ({
           ...prev,
           isSyncing: false,
-          error: error instanceof Error ? error.message : 'Unknown error occurred',
+          error:
+            error instanceof Error ? error.message : "Unknown error occurred",
         }));
       }
     },
     []
   );
 
-  const cancel = useCallback(() => {
-    if (abortControllerRef.current) {
+  const cancel = useCallback(async () => {
+    if (state.jobId && state.projectName) {
+      try {
+        const response = await azureDevOpsApi.cancelSyncJob(
+          state.projectName,
+          state.jobId
+        );
+        if (response.success && response.data?.cancelled) {
+          setState((prev) => ({
+            ...prev,
+            isSyncing: false,
+            jobState: "cancelled",
+          }));
+        } else {
+          throw new Error(response.error || "Failed to cancel job");
+        }
+      } catch (error) {
+        console.error("Failed to cancel job:", error);
+        setState((prev) => ({
+          ...prev,
+          error:
+            error instanceof Error ? error.message : "Failed to cancel job",
+        }));
+      }
+    } else if (abortControllerRef.current) {
+      // Fallback to SSE cancellation
       abortControllerRef.current.abort();
       setState((prev) => ({
         ...prev,
         isSyncing: false,
       }));
     }
-  }, []);
+  }, [state.jobId, state.projectName]);
 
   const reset = useCallback(() => {
     setState({
@@ -482,6 +568,11 @@ export function useSyncAzureDevOpsWorkItems() {
       summary: null,
       error: null,
       deletionProgress: null,
+      jobId: null,
+      syncHistoryId: null,
+      jobState: null,
+      projectName: null,
+      currentItem: null,
     });
   }, []);
 
@@ -493,3 +584,116 @@ export function useSyncAzureDevOpsWorkItems() {
   };
 }
 
+/**
+ * Hook for undoing sync items
+ */
+export function useUndoSyncItems() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      projectName,
+      request,
+    }: {
+      projectName: string;
+      request: UndoSyncRequest;
+    }) => {
+      const response = await azureDevOpsApi.undoSyncItems(projectName, request);
+      if (!response.success || !response.data) {
+        throw new Error(response.error || "Failed to undo sync items");
+      }
+      return response.data;
+    },
+    onSuccess: (data) => {
+      // Invalidate sync management queries to refresh the UI
+      queryClient.invalidateQueries({ queryKey: ["sync-management"] });
+      queryClient.invalidateQueries({
+        queryKey: ["sync-management", data.syncHistoryId],
+      });
+    },
+  });
+}
+
+/**
+ * Hook for cancelling a sync job
+ */
+export function useCancelSyncJob() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      projectName,
+      jobId,
+    }: {
+      projectName: string;
+      jobId: string;
+    }) => {
+      const response = await azureDevOpsApi.cancelSyncJob(projectName, jobId);
+      if (!response.success || !response.data) {
+        throw new Error(response.error || "Failed to cancel sync job");
+      }
+      return response.data;
+    },
+    onSuccess: () => {
+      // Invalidate sync job status queries to refresh the UI
+      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["sync-management"] });
+    },
+  });
+}
+
+/**
+ * Hook for pausing a sync job
+ */
+export function usePauseSyncJob() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      projectName,
+      jobId,
+    }: {
+      projectName: string;
+      jobId: string;
+    }) => {
+      const response = await azureDevOpsApi.pauseSyncJob(projectName, jobId);
+      if (!response.success || !response.data) {
+        throw new Error(response.error || "Failed to pause sync job");
+      }
+      return response.data;
+    },
+    onSuccess: () => {
+      // Invalidate sync job status queries to refresh the UI
+      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["sync-management"] });
+    },
+  });
+}
+
+/**
+ * Hook for resuming a paused sync job
+ */
+export function useResumeSyncJob() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      projectName,
+      jobId,
+    }: {
+      projectName: string;
+      jobId: string;
+    }) => {
+      const response = await azureDevOpsApi.resumeSyncJob(projectName, jobId);
+      if (!response.success || !response.data) {
+        throw new Error(response.error || "Failed to resume sync job");
+      }
+      return response.data;
+    },
+    onSuccess: () => {
+      // Invalidate sync job status queries to refresh the UI
+      queryClient.invalidateQueries({ queryKey: azureDevOpsKeys.all });
+      queryClient.invalidateQueries({ queryKey: ["sync-management"] });
+    },
+  });
+}

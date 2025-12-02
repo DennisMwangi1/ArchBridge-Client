@@ -13,6 +13,10 @@ import type {
   SyncEvent,
   SyncEventType,
   WorkItemsCheckResponse,
+  SyncJobResponse,
+  SyncJobStatus,
+  UndoSyncRequest,
+  UndoSyncResponse,
 } from "@/types/azure-devops";
 
 // Get API base URL from environment variable or default to localhost:3000
@@ -250,6 +254,7 @@ export const azureDevOpsApi = {
   /**
    * Sync work items using Server-Sent Events (SSE)
    * This method streams progress updates in real-time
+   * @deprecated Use syncWorkItemsQueue for job queue-based syncing
    */
   syncWorkItems: async (
     projectName: string,
@@ -343,5 +348,100 @@ export const azureDevOpsApi = {
       );
       throw error;
     }
+  },
+
+  /**
+   * Queue a sync job and return job ID and sync history ID immediately
+   */
+  syncWorkItemsQueue: async (
+    projectName: string,
+    request: SyncWorkItemsRequest,
+    configId: string | undefined,
+    overwrite?: boolean
+  ): Promise<ApiResponse<SyncJobResponse>> => {
+    const queryParams: Record<string, string | undefined> = {};
+    if (configId) queryParams.configId = configId;
+    if (overwrite) queryParams.overwrite = "true";
+    const query = buildQueryString(queryParams);
+    return fetchApi<SyncJobResponse>(
+      `/projects/${encodeURIComponent(projectName)}/workitems${query}`,
+      {
+        method: "POST",
+        body: JSON.stringify(request),
+      }
+    );
+  },
+
+  /**
+   * Get sync job status
+   */
+  getSyncJobStatus: async (
+    projectName: string,
+    jobId: string
+  ): Promise<ApiResponse<SyncJobStatus>> => {
+    return fetchApi<SyncJobStatus>(
+      `/projects/${encodeURIComponent(projectName)}/workitems/${encodeURIComponent(jobId)}/status`
+    );
+  },
+
+  /**
+   * Cancel a sync job
+   */
+  cancelSyncJob: async (
+    projectName: string,
+    jobId: string
+  ): Promise<ApiResponse<{ jobId: string; cancelled: boolean; syncHistoryId: string; message?: string }>> => {
+    return fetchApi<{ jobId: string; cancelled: boolean; syncHistoryId: string; message?: string }>(
+      `/projects/${encodeURIComponent(projectName)}/workitems/${encodeURIComponent(jobId)}/cancel`,
+      {
+        method: "POST",
+      }
+    );
+  },
+
+  /**
+   * Pause a sync job
+   */
+  pauseSyncJob: async (
+    projectName: string,
+    jobId: string
+  ): Promise<ApiResponse<{ jobId: string; paused: boolean; syncHistoryId: string; message?: string }>> => {
+    return fetchApi<{ jobId: string; paused: boolean; syncHistoryId: string; message?: string }>(
+      `/projects/${encodeURIComponent(projectName)}/workitems/${encodeURIComponent(jobId)}/pause`,
+      {
+        method: "POST",
+      }
+    );
+  },
+
+  /**
+   * Resume a paused sync job
+   */
+  resumeSyncJob: async (
+    projectName: string,
+    jobId: string
+  ): Promise<ApiResponse<{ jobId: string; resumed: boolean; syncHistoryId: string; message?: string }>> => {
+    return fetchApi<{ jobId: string; resumed: boolean; syncHistoryId: string; message?: string }>(
+      `/projects/${encodeURIComponent(projectName)}/workitems/${encodeURIComponent(jobId)}/resume`,
+      {
+        method: "POST",
+      }
+    );
+  },
+
+  /**
+   * Undo sync items (delete work items from Azure DevOps)
+   */
+  undoSyncItems: async (
+    projectName: string,
+    request: UndoSyncRequest
+  ): Promise<ApiResponse<UndoSyncResponse>> => {
+    return fetchApi<UndoSyncResponse>(
+      `/projects/${encodeURIComponent(projectName)}/workitems/undo`,
+      {
+        method: "POST",
+        body: JSON.stringify(request),
+      }
+    );
   },
 };
