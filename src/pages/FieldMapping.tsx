@@ -5,11 +5,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Loader2, Plus, AlertCircle, Map, Clock, AlertTriangle } from 'lucide-react';
+import { Loader2, Plus, AlertCircle, Map, Clock, AlertTriangle, Upload } from 'lucide-react';
 import { useListAzureDevOpsProjects, useAzureDevOpsConfigurations } from '@/hooks/useAzureDevOps';
 import { useFieldMappingConfigs, useFieldMappingTemplates } from '@/hooks/useFieldMapping';
 import { FieldMappingConfigList } from '@/components/field-mapping/FieldMappingConfigList';
 import { FieldMappingConfigForm } from '@/components/field-mapping/FieldMappingConfigForm';
+import { FieldMappingImportDialog } from '@/components/field-mapping/FieldMappingImportDialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { format } from 'date-fns';
@@ -18,6 +19,7 @@ export default function FieldMapping() {
   const [selectedConfigId, setSelectedConfigId] = useState<string>('');
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [showImportDialog, setShowImportDialog] = useState(false);
 
   const { data: configurations, isLoading: loadingConfigs } = useAzureDevOpsConfigurations();
   const { data: projects, isLoading: loadingProjects, error: projectsError } =
@@ -209,10 +211,20 @@ export default function FieldMapping() {
                         Manage custom field mappings for project: <strong>{selectedProject?.name}</strong>
                       </p>
                     </div>
-                    <Button onClick={() => setShowCreateForm(true)} disabled={showCreateForm}>
-                      <Plus className="h-4 w-4 mr-2" />
-                      Create Mapping
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        onClick={() => setShowImportDialog(true)}
+                        disabled={showImportDialog}
+                      >
+                        <Upload className="h-4 w-4 mr-2" />
+                        Import
+                      </Button>
+                      <Button onClick={() => setShowCreateForm(true)} disabled={showCreateForm}>
+                        <Plus className="h-4 w-4 mr-2" />
+                        Create Mapping
+                      </Button>
+                    </div>
                   </div>
 
                   {showCreateForm ? (
@@ -302,6 +314,16 @@ export default function FieldMapping() {
           )}
         </CardContent>
       </Card>
+
+      {showImportDialog && (
+        <FieldMappingImportDialog
+          azureDevOpsConfigId={selectedConfigId}
+          onSuccess={() => {
+            setShowImportDialog(false);
+          }}
+          onCancel={() => setShowImportDialog(false)}
+        />
+      )}
     </div>
   );
 }

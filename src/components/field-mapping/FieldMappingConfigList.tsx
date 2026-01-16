@@ -2,11 +2,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, Edit, Trash2, Map, AlertCircle } from 'lucide-react';
+import { Loader2, Edit, Trash2, Map, AlertCircle, Download, Copy } from 'lucide-react';
 import type { FieldMappingConfig } from '@/types/field-mapping';
 import { useDeleteFieldMappingConfig } from '@/hooks/useFieldMapping';
 import { useState } from 'react';
 import { FieldMappingConfigForm } from './FieldMappingConfigForm';
+import { FieldMappingCloneDialog } from './FieldMappingCloneDialog';
+import { exportFieldMappingConfig } from '@/lib/utils/fieldMapping';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,7 +37,12 @@ export function FieldMappingConfigList({
 }: FieldMappingConfigListProps) {
   const [editingConfig, setEditingConfig] = useState<FieldMappingConfig | null>(null);
   const [deletingConfig, setDeletingConfig] = useState<FieldMappingConfig | null>(null);
+  const [cloningConfig, setCloningConfig] = useState<FieldMappingConfig | null>(null);
   const deleteMutation = useDeleteFieldMappingConfig();
+
+  const handleExport = (config: FieldMappingConfig) => {
+    exportFieldMappingConfig(config);
+  };
 
   if (isLoading) {
     return (
@@ -114,6 +121,24 @@ export function FieldMappingConfigList({
                 <Button
                   variant="outline"
                   size="sm"
+                  onClick={() => handleExport(config)}
+                  title="Export configuration as JSON"
+                >
+                  <Download className="h-4 w-4 mr-2" />
+                  Export
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCloningConfig(config)}
+                  title="Clone configuration"
+                >
+                  <Copy className="h-4 w-4 mr-2" />
+                  Clone
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
                   onClick={() => setEditingConfig(config)}
                 >
                   <Edit className="h-4 w-4 mr-2" />
@@ -172,6 +197,16 @@ export function FieldMappingConfigList({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {cloningConfig && (
+        <FieldMappingCloneDialog
+          config={cloningConfig}
+          currentProjectId={projectId}
+          azureDevOpsConfigId={azureDevOpsConfigId}
+          onSuccess={() => setCloningConfig(null)}
+          onCancel={() => setCloningConfig(null)}
+        />
+      )}
     </div>
   );
 }

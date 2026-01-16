@@ -19,7 +19,8 @@ import {
 import { useCreateFieldMappingConfig, useUpdateFieldMappingConfig, useWorkItemTypes } from '@/hooks/useFieldMapping';
 import type { FieldMappingConfig, FieldMapping } from '@/types/field-mapping';
 import { FieldMappingEditor } from './FieldMappingEditor';
-import { Loader2 } from 'lucide-react';
+import { Loader2, AlertCircle } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 
 const configFormSchema = z.object({
   name: z.string().min(1, 'Name is required'),
@@ -47,6 +48,8 @@ export function FieldMappingConfigForm({
   onCancel,
 }: FieldMappingConfigFormProps) {
   const [mappings, setMappings] = useState<FieldMapping[]>(config?.mappings || []);
+  const [isValid, setIsValid] = useState(true);
+  const [validationErrors, setValidationErrors] = useState<any[]>([]);
   const createMutation = useCreateFieldMappingConfig();
   const updateMutation = useUpdateFieldMappingConfig();
   const { data: workItemTypes, isLoading: loadingTypes } = useWorkItemTypes(projectId, azureDevOpsConfigId);
@@ -148,7 +151,19 @@ export function FieldMappingConfigForm({
                   mappings={mappings}
                   onChange={setMappings}
                   workItemTypes={workItemTypes || []}
+                  onValidationChange={(valid, errors) => {
+                    setIsValid(valid);
+                    setValidationErrors(errors);
+                  }}
                 />
+              )}
+              {validationErrors.length > 0 && (
+                <Alert variant="destructive">
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription>
+                    Please fix {validationErrors.length} validation error{validationErrors.length !== 1 ? 's' : ''} before saving.
+                  </AlertDescription>
+                </Alert>
               )}
             </div>
 
@@ -158,7 +173,7 @@ export function FieldMappingConfigForm({
               </Button>
               <Button
                 type="submit"
-                disabled={createMutation.isPending || updateMutation.isPending}
+                disabled={createMutation.isPending || updateMutation.isPending || !isValid}
               >
                 {(createMutation.isPending || updateMutation.isPending) && (
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
